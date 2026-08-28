@@ -20,7 +20,8 @@ CONFIG_GAMES_VISIBILITY = "GamesVisibility"
 CONFIG_GAMES_MESSAGES = "GamesMessages"
 
 MYGAMES_COMMAND = "mygames"
-MENTION_REGEX = re.compile(r".+ \(<@(\d+)>\)")
+HOST_MENTION_REGEX = re.compile(r"<@(\d+)>")
+GUESTS_MENTION_REGEX = re.compile(r".+ \(<@(\d+)>\)")
 
 
 class mygames(commands.Cog):
@@ -43,7 +44,7 @@ class mygames(commands.Cog):
         guild: discord.Guild = ctx.guild
         author: discord.User = ctx.author
 
-        (games, forums) = (self.get_configured_games(ctx.guild.id, CONFIG_GAMES_COMMANDS, CONFIG_GAMES_FORUMS))
+        (games, forums) = (self.get_configured_games(guild.id, CONFIG_GAMES_COMMANDS, CONFIG_GAMES_FORUMS))
 
         if len(desc) == 0:
             await author.send(F"""
@@ -87,18 +88,18 @@ This game does not use a forum channel. Select a different game.
         after = now - datetime.timedelta(days=30)
 
         for thread in channel.threads:
-            message = thread.starter_message
-
-            if message is not None and message.created_at >= after:
-                games.append(Game(message))
+            async for message in thread.history(limit=1, oldest_first=True):
+                if message is not None and message.created_at >= after:
+                    game = Game(message)
+                    if author in game:
+                        games.append(game)
 
         async for thread in channel.archived_threads(limit=500):
-            message = thread.starter_message
-
-            if message is not None:
-                if message.created_at < after:
-                    break
-                games.append(Game(message))
+            async for message in thread.history(limit=1, oldest_first=True):
+                if message is not None and message.created_at >= after:
+                    game = Game(message)
+                    if author in game:
+                        games.append(game)
 
         if len(games) == 0:
             await author.send("I couldn't find any games you participated in the last thirty days")
@@ -123,6 +124,12 @@ Here's the games I found which you've participated in the last 30 days:
         return tuple(result)
 
 
+async def setup(bot):
+    config = configparser.ConfigParser()
+    config.read('config/games.ini')
+    await bot.add_cog(mygames(bot, config))
+
+
 class Host:
     def __init__(self, hosts_line: str | None):
         """
@@ -134,7 +141,7 @@ class Host:
             self._host_id = None
             return
 
-        match = MENTION_REGEX.match(hosts_line)
+        match = HOST_MENTION_REGEX.match(hosts_line)
 
         if match is None:
             self._host_id = None
@@ -146,7 +153,7 @@ class Host:
             return self._host_id == int(value)
         if isinstance(value, int):
             return self._host_id == value
-        if isinstance(value, discord.User):
+        if isinstance(value, discord.User) or isinstance(value, discord.Member):
             return self._host_id == value.id
         if isinstance(value, Host):
             return self._host_id == value._host_id
@@ -169,7 +176,7 @@ class Guests:
         if guests_line is None:
             self._guest_ids = []
         else:
-            self._guest_ids = list(match.group(1) for match in MENTION_REGEX.finditer(guests_line))
+            self._guest_ids = list(match.group(1) for match in GUESTS_MENTION_REGEX.finditer(guests_line))
 
     def __contains__(self, user):
         """
@@ -180,7 +187,7 @@ class Guests:
             return int(user) in self._guest_ids
         if isinstance(user, int):
             return user in self._guest_ids
-        if isinstance(user, discord.User):
+        if isinstance(user, discord.User) or isinstance(user, discord.Member):
             return user.id in self._guest_ids
         return False
 
@@ -192,12 +199,7 @@ class Guests:
 
 
 class Game:
-    title: str
-    host: Host
-    guests: Guests
-    url: str
-
-    def __init__(self, message: discord.abc.Message):
+    def __init__(self, message: discord.Message):
         """
         Parses a Discord message into a structured Game object by parsing the Embeds that would have been created
         by the matchmaking command.
@@ -218,7 +220,7 @@ class Game:
 
         if len(message.embeds) > 0:
             embed = message.embeds[0]
-            self._title = embed.title
+            self._title = embed.description
             for field in embed.fields:
                 match field.name:
                     case "Host":
