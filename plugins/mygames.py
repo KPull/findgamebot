@@ -1,3 +1,4 @@
+import configparser
 import datetime
 import re
 from typing import Optional, TypedDict
@@ -105,10 +106,7 @@ This game does not use a forum channel. Select a different game.
 
         message = """
 Here's the games I found which you've participated in the last 30 days:
-
-| Title | Host | Guests |
-| ----- | ---- | ------ |
-        """
+"""
 
         for game in games:
             message += F"{game}\n"
@@ -247,4 +245,4 @@ class Game:
 
         :return: A string representation of this Game
         """
-        return F"| [{self._title}]({self._url}) | {self._host} | {self._guests} |"
+        return F"* [{self._title}]({self._url}) | Host: {self._host or '-'} | Guests: {self._guests or '-'}"
